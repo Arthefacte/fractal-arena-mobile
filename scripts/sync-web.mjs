@@ -58,7 +58,7 @@ const EXCLUS = new Set([
   "node_modules", ".git", ".claude", ".design-sync", ".github",
   "art", "docs", "ds-bundle", "test", "tools", "_bake", "www",
   "CNAME", "Caddyfile", "robots.txt", "sitemap.xml", "llms.txt",
-  "sw.js", "sw-register.js", "sw-policy.js",
+  "sw.js", "sw-register.js", "sw-policy.js", "preview-preload.js",
   "package.json", "package-lock.json", "README.md", ".gitignore",
   ".gitattributes", ".nojekyll",
   "serve_unity.py",
@@ -175,6 +175,21 @@ async function main() {
   const regSW = /[ \t]*<script src="sw-register\.js\?v=[^"]*"><\/script>\r?\n/;
   if (!regSW.test(html)) echouer("balise sw-register.js introuvable dans index.html (l'ancre a bougé)");
   html = html.replace(regSW, "");
+  // Le préchargement de la démo locale enregistre aussi un service worker.
+  html = html.replace(/^[ \t]*<script src="preview-preload\.js\?v=[^"]*"><\/script>\r?\n/m, "");
+
+  // Les fichiers du jeu sont déjà embarqués. On garde le compteur partagé
+  // sans attendre le service worker de la PWA. native-env.js, ajouté dans
+  // le body Android, compte comme une ressource supplémentaire.
+  const startupScript = /<script src="startup-progress\.js\?v=\d+"(?: data-full-preload)?><\/script>/;
+  if (startupScript.test(html)) {
+    const startupTotal = /(<section\b[^>]*\bid="fa-startup"[^>]*\bdata-total=")([1-9]\d*)(")/;
+    if (!startupTotal.test(html)) echouer("compteur de chargement du client introuvable");
+    html = html.replace(startupScript, (tag) => tag.replace(" data-full-preload", ""));
+    html = html.replace(startupTotal, (_, before, count, after) => before + (Number(count) + 1) + after);
+  } else if (html.includes("data-full-preload") || html.includes('id="fa-startup"')) {
+    echouer("chargement du client non reconnu dans index.html");
+  }
 
   // React : rien à faire si le client l'auto-héberge déjà (v335 et après) ;
   // sinon on le rapatrie depuis unpkg, mêmes octets, SRI vérifiée.
