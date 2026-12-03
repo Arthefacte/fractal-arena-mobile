@@ -31,3 +31,22 @@ test('break loudly rather than shipping a splash that cannot reach the expected 
 test('legacy web branches without the shared loader still sync', () => {
   assert.equal(adapt(scripts),'');
 });
+
+test('the native camera hands a validated code to the shared flow without claiming it', () => {
+  const start = sync.indexOf('  function reclamer(');
+  const end = sync.indexOf('  function scanner(',start);
+  assert.ok(start >= 0 && end > start);
+  let hash, reloads = 0, downloads = 0;
+  const box = {
+    parcoursPartage:true,
+    codeDepuis: x => x === "fake-qr" ? "ABCD1234EFGH5678" : null,
+    window: { FA_ACCOUNT:{}, FA_DEVICE_LINK:{}, history:{replaceState: (_state,_title,value) => { hash=value; }} },
+    location: {reload: () => { reloads++; }},
+    fetch: () => { downloads++; },
+    message: () => {}
+  };
+  runInNewContext(sync.slice(start,end)+'; reclamer("unknown"); reclamer("fake-qr");',box);
+  assert.equal(hash,'#link=ABCD1234EFGH5678');
+  assert.equal(reloads,1);
+  assert.equal(downloads,0);
+});
