@@ -58,7 +58,7 @@ const EXCLUS = new Set([
   "node_modules", ".git", ".claude", ".design-sync", ".github",
   "art", "docs", "ds-bundle", "test", "tools", "_bake", "www",
   "CNAME", "Caddyfile", "robots.txt", "sitemap.xml", "llms.txt",
-  "sw.js", "sw-register.js", "sw-policy.js",
+  "sw.js", "sw-register.js", "sw-policy.js", "preview-preload.js",
   "package.json", "package-lock.json", "README.md", ".gitignore",
   ".gitattributes", ".nojekyll",
   "serve_unity.py",
@@ -175,6 +175,21 @@ async function main() {
   const regSW = /[ \t]*<script src="sw-register\.js\?v=[^"]*"><\/script>\r?\n/;
   if (!regSW.test(html)) echouer("balise sw-register.js introuvable dans index.html (l'ancre a bougé)");
   html = html.replace(regSW, "");
+  // Le préchargement de la démo locale enregistre aussi un service worker.
+  html = html.replace(/^[ \t]*<script src="preview-preload\.js\?v=[^"]*"><\/script>\r?\n/m, "");
+
+  // Les fichiers du jeu sont déjà embarqués. On garde le compteur partagé
+  // sans attendre le service worker de la PWA. native-env.js, ajouté dans
+  // le body Android, compte comme une ressource supplémentaire.
+  const startupScript = /<script src="startup-progress\.js\?v=\d+"(?: data-full-preload)?><\/script>/;
+  if (startupScript.test(html)) {
+    const startupTotal = /(<section\b[^>]*\bid="fa-startup"[^>]*\bdata-total=")([1-9]\d*)(")/;
+    if (!startupTotal.test(html)) echouer("compteur de chargement du client introuvable");
+    html = html.replace(startupScript, (tag) => tag.replace(" data-full-preload", ""));
+    html = html.replace(startupTotal, (_, before, count, after) => before + (Number(count) + 1) + after);
+  } else if (html.includes("data-full-preload") || html.includes('id="fa-startup"')) {
+    echouer("chargement du client non reconnu dans index.html");
+  }
 
   // React : rien à faire si le client l'auto-héberge déjà (v335 et après) ;
   // sinon on le rapatrie depuis unpkg, mêmes octets, SRI vérifiée.
@@ -264,6 +279,8 @@ async function main() {
   try {
     Object.defineProperty(window.navigator, "standalone", { value: true, configurable: true });
   } catch (e) { /* navigateur qui refuse : la session retombe en sessionStorage */ }
+
+  var parcoursPartage = ${startupScript.test(html) ? "true" : "false"};
 
   var ERREURS = [];
   function noter(txt) { if (ERREURS.length < 12) ERREURS.push(txt); }
@@ -385,6 +402,13 @@ async function main() {
     var code = codeDepuis(valeur);
     if (!ACC || !DL) { message("Le jeu n'est pas encore chargé — réessaie dans un instant.", "#F7931A"); return; }
     if (!code) { message("Ce QR n'est pas un code de liaison Fractal Arena.", "#F7931A"); return; }
+    // Le scan fournit le code au même écran que le QR de la PWA :
+    // confirmation, chargement de la sauvegarde, puis installation du jeton.
+    if (parcoursPartage) {
+      window.history.replaceState(null, "", "#link=" + encodeURIComponent(code));
+      location.reload();
+      return;
+    }
     message("Liaison en cours…");
     fetch(window.FA_API_URL + "/auth/device-claim", {
       method: "POST",
@@ -470,6 +494,7 @@ async function main() {
     try {
       if (window.FA_ACCOUNT && window.FA_ACCOUNT.readToken && window.FA_ACCOUNT.readToken()) return true;
     } catch (e) { /* stockage indisponible */ }
+    if (parcoursPartage) return !!document.querySelector("#root .entry-screen");
     var b = document.getElementsByTagName("button");
     for (var i = 0; i < b.length; i++) {
       var t = (b[i].innerText || b[i].textContent || "").replace(/\s+/g, " ").toUpperCase();
@@ -485,15 +510,28 @@ async function main() {
     if (!window.FA_ACCOUNT || !window.FA_DEVICE_LINK) return;
     if (window.FA_ACCOUNT.estAppareilLie()) return;
     if (!jeuJouable()) return;
-    if (document.getElementById("fa-lier")) return;
+    var langue = window.FA_I18N && window.FA_I18N.getLang ? window.FA_I18N.getLang() : "";
+    var texte = langue === "ZH" ? "扫描二维码关联账号"
+      : langue === "EN" ? "Link account (scan PC QR)" : "Lier mon compte (QR du PC)";
+    var present = document.getElementById("fa-lier");
+    if (present) {
+      if (present.textContent !== texte) present.textContent = texte;
+      return;
+    }
     var b = document.createElement("button");
+    b.type = "button";
     b.id = "fa-lier";
-    b.textContent = "📷 Lier mon compte (QR du PC)";
+    b.textContent = texte;
     b.onclick = scanner;
     b.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:2147482999;"
       + "padding:10px 15px;border-radius:999px;border:1px solid rgba(0,240,255,.45);background:rgba(5,7,15,.9);"
       + "color:#00F0FF;font:600 12px system-ui;box-shadow:0 6px 22px rgba(0,0,0,.5)";
-    document.body.appendChild(b);
+    var panneauEntree = parcoursPartage && document.querySelector("#root .entry-recovery");
+    if (panneauEntree) {
+      b.className = "btn ghost sm block";
+      b.style.cssText = "margin-top:8px";
+      panneauEntree.appendChild(b);
+    } else document.body.appendChild(b);
   }
   // Le jeu met plusieurs secondes à monter, et le bouton n'a de sens que dans
   // l'arène : on suit l'état (il apparaît quand le joueur entre, disparaît s'il
