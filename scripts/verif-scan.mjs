@@ -4,7 +4,8 @@
    - un FAUX serveur pour /auth/device-claim : aucun appel réel, aucun compte créé.
    Ce qu'on attend : pas de bouton pendant l'écran d'accueil ; bouton présent dans
    l'arène ; au clic, le scan démarre ; à l'événement, le bon code part au serveur,
-   puis le jeton est stocké et l'appareil marqué comme lié. */
+   l'identité renvoyée est confirmée, puis le jeton est stocké et l'appareil marqué
+   comme lié. */
 import { createRequire } from "node:module";
 
 const require = createRequire("C:/Users/PC/AppData/Local/hermes/hermes-agent/package.json");
@@ -12,6 +13,11 @@ const { chromium } = require("playwright-core");
 
 const navigateur = await chromium.launch({ headless: true });
 const page = await navigateur.newPage({ viewport: { width: 412, height: 915 } });
+let confirmation = null;
+page.on("dialog", async (dialog) => {
+  confirmation = { type: dialog.type(), message: dialog.message() };
+  await dialog.accept();
+});
 
 await page.addInitScript(() => {
   const abonnes = {};
@@ -72,5 +78,5 @@ const apres = await page.evaluate(() => ({
   message: (document.getElementById("fa-message") || {}).innerText || null,
 }));
 
-console.log(JSON.stringify({ pendantAccueil, apresEntree, requete, apres }, null, 2));
+console.log(JSON.stringify({ pendantAccueil, apresEntree, requete, confirmation, apres }, null, 2));
 await navigateur.close();

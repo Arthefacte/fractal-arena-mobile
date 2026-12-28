@@ -14,33 +14,44 @@ const manifest=JSON.parse(fs.readFileSync(path.join(root,'app-bundle.json'),'utf
 const zip=fs.readFileSync(path.join(root,'dist',path.basename(new URL(manifest.url).pathname)));
 const checksum=createHash('sha256').update(zip).digest('hex');
 
-async function run(local,remote,failDownload=false){
- const calls={downloads:[],next:[],set:[],messages:[],storage:new Map()};
+async function run(local,remote,failDownload=false,signatureAccepted=true){
+ const calls={verifications:[],downloads:[],next:[],set:[],messages:[],storage:new Map()};
  const context={
   Date,parseInt,Math,String,Error,console:{warn(){}},
   localStorage:{getItem:k=>calls.storage.get(k),setItem:(k,v)=>calls.storage.set(k,v),removeItem:k=>calls.storage.delete(k)},
   message:t=>calls.messages.push(t),
   fetch:async url=>({ok:true,json:async()=>url==='app-env.json'?{versionWeb:local}:remote}),
+  V:{verify:async o=>{calls.verifications.push(o);if(!signatureAccepted)throw Error('publisher signature rejected');}},
   U:{
    download:async o=>{calls.downloads.push(o);assert.equal(o.checksum,checksum,'native contract: exact SHA-256 is mandatory');if(failDownload)throw Error('network failed');return{id:'verified-bundle'};},
    next:async o=>calls.next.push(o),
    set:async o=>{calls.set.push(o);throw Error('set reloads immediately: forbidden');}
   }
  };
- vm.runInNewContext(functions+'\nverifierMiseAJour(U);',context);
+ vm.runInNewContext(functions+'\nverifierMiseAJour(U,V);',context);
  await new Promise(r=>setImmediate(r));
  return calls;
 }
 test('published checksum hashes the actual ZIP',()=>assert.equal(manifest.checksum,checksum));
 test('older client passes mandatory native checksum then schedules next',async()=>{
  const r=await run('335.2',manifest);
+ assert.equal(r.verifications.length,1);assert.equal(r.verifications[0].signature,manifest.signature);
  assert.equal(r.downloads.length,1);assert.equal(r.downloads[0].version,manifest.version);assert.equal(r.downloads[0].url,manifest.url);
  assert.equal(r.next.length,1);assert.equal(r.next[0].id,'verified-bundle');assert.equal(r.set.length,0);
+});
+test('native publisher rejection prevents download and scheduling',async()=>{
+ const r=await run('335.2',manifest,false,false);
+ assert.equal(r.verifications.length,1);assert.equal(r.downloads.length,0);assert.equal(r.next.length,0);assert.equal(r.storage.size,0);
+ assert.ok(r.messages.some(s=>s.includes("n'est pas authentifiée")));
 });
 for(const v of [manifest.version,'999999'])test('never download when local is '+v,async()=>{const r=await run(v,manifest);assert.equal(r.downloads.length,0);assert.equal(r.next.length,0);});
 for(const value of [undefined,'','not-a-sha256',checksum.toUpperCase()])test('reject invalid checksum '+String(value).slice(0,20),async()=>{
  const r=await run('335.2',{...manifest,checksum:value});assert.equal(r.downloads.length,0);assert.equal(r.next.length,0);assert.equal(r.storage.size,0);
- assert.ok(r.messages.some(s=>s.includes('empreinte')));
+ assert.ok(r.messages.some(s=>s.includes('indisponible')));
+});
+test('missing publisher signature is rejected before native verification',async()=>{
+ const unsigned={...manifest};delete unsigned.signature;
+ const r=await run('335.2',unsigned);assert.equal(r.verifications.length,0);assert.equal(r.downloads.length,0);assert.equal(r.next.length,0);
 });
 test('failed download is retryable and does not activate a bundle',async()=>{
  const r=await run('335.2',manifest,true);assert.equal(r.downloads.length,1);assert.equal(r.storage.size,0);assert.equal(r.next.length,0);assert.ok(r.messages.some(s=>s.includes('network failed')));

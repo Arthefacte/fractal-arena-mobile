@@ -30,6 +30,9 @@ public class UpdateContractTest {
     @Before public void setup() throws Exception {
         plugin = new Probe();
         updater = mock(CapgoUpdater.class);
+        // This Capgo field controls optional payload encryption. Publisher
+        // authentication is enforced independently by UpdateSignaturePlugin
+        // before JavaScript can reach this downloader contract.
         updater.publicKey = "";
         plugin.implementation = updater;
         Field logger = CapacitorUpdaterPlugin.class.getDeclaredField("logger");
