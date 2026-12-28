@@ -32,7 +32,15 @@ try{
   const page=await browser.newPage({viewport:{width:412,height:915}});
   await page.addInitScript(({expected})=>{
    window.__update={ready:0,downloads:[],next:[],sets:[],rejected:[],reloads:[],ordre:[]};
-   window.Capacitor={Plugins:{CapacitorUpdater:{
+   window.Capacitor={Plugins:{UpdateSignature:{
+    verify:o=>{
+     window.__update.ordre.push('verify');
+     for(const k of ['appId','channel','version','url','size','checksum','signature']){
+      if(String(o[k])!==String(expected[k]))return Promise.reject(new Error('publisher signature contract violated'));
+     }
+     return Promise.resolve();
+    }
+   },CapacitorUpdater:{
     notifyAppReady:()=>{window.__update.ready++;return Promise.resolve();},
     download:o=>{
      window.__update.ordre.push('download');
@@ -62,15 +70,15 @@ try{
   await page.waitForTimeout(14000);
   const actual=await page.evaluate(()=>window.__update);
   assert.ok(actual.ready>0);assert.deepEqual(errors,[]);assert.deepEqual(actual.rejected,[]);
-  assert.deepEqual(actual.downloads,version==='0'?[manifest]:[]);
+  assert.deepEqual(actual.downloads,version==='0'?[{url:manifest.url,version:String(manifest.version),checksum:manifest.checksum}]:[]);
   assert.deepEqual(actual.next,version==='0'?[{id:'contract-only'}]:[]);
   assert.deepEqual(actual.sets,[]);
   // Nouveau : le paquet téléchargé est appliqué TOUT DE SUITE (reload), après
   // next(), et jamais pour une version égale ou plus ancienne.
   assert.equal(actual.reloads.length,version==='0'?1:0,
    'la mise à jour doit s\'appliquer sans deuxième lancement manuel, et seulement quand il y a quelque chose à appliquer');
-  assert.deepEqual(actual.ordre,version==='0'?['download','next','reload']:[],
-   'ordre attendu : télécharger, programmer la bascule, puis appliquer');
+  assert.deepEqual(actual.ordre,version==='0'?['verify','download','next','reload']:[],
+   'ordre attendu : authentifier, télécharger, programmer la bascule, puis appliquer');
   console.log(JSON.stringify({version,source:published?'public manifest':'local manifest',actual,errors}));
   await page.close();
  }

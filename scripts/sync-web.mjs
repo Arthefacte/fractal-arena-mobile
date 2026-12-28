@@ -380,11 +380,19 @@ async function main() {
     return code;
   }
 
+  function confirmerCompte(wallet) {
+    return window.confirm(
+      "Compte détecté :\\n\\n" + String(wallet)
+      + "\\n\\nVérifie que cet identifiant correspond au compte affiché sur ton ordinateur. Lier cet appareil à ce compte ?"
+    );
+  }
+
   function reclamer(valeur) {
     var ACC = window.FA_ACCOUNT, DL = window.FA_DEVICE_LINK;
     var code = codeDepuis(valeur);
     if (!ACC || !DL) { message("Le jeu n'est pas encore chargé — réessaie dans un instant.", "#F7931A"); return; }
     if (!code) { message("Ce QR n'est pas un code de liaison Fractal Arena.", "#F7931A"); return; }
+    if (ACC.estAppareilLie()) { message("Cet appareil est déjà lié à un compte.", "#F7931A"); return; }
     message("Liaison en cours…");
     fetch(window.FA_API_URL + "/auth/device-claim", {
       method: "POST",
@@ -396,7 +404,14 @@ async function main() {
       if (!r.ok) throw new Error("Le serveur n'a pas pu répondre (HTTP " + r.status + "). Réessaie.");
       return r.json();
     }).then(function (d) {
-      if (!d || !d.token || !d.wallet) throw new Error("Réponse inattendue du serveur.");
+      if (!d || !d.token || typeof d.wallet !== "string" || !d.wallet) throw new Error("Réponse inattendue du serveur.");
+      if (!confirmerCompte(d.wallet)) {
+        message("Liaison annulée — aucun compte n'a été enregistré.", "#F7931A");
+        return;
+      }
+      // L'état peut avoir changé pendant la requête ou la confirmation : ne
+      // jamais remplacer silencieusement une liaison devenue active entre-temps.
+      if (ACC.estAppareilLie()) { message("Cet appareil est déjà lié à un compte.", "#F7931A"); return; }
       // L'ORDRE compte : le marqueur de liaison décide du stockage du jeton
       // (localStorage) — écrit après le jeton, il serait perdu à la fermeture.
       ACC.markDeviceLinked();
@@ -589,7 +604,7 @@ async function main() {
     })();
   }
 
-  function verifierMiseAJour(U) {
+  function verifierMiseAJour(U, V) {
     fetch(${JSON.stringify(SOURCE_BUNDLE)} + "?t=" + Date.now(), { cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
@@ -601,24 +616,42 @@ async function main() {
             // Jamais de rétrogradation, et une seule tentative par version :
             // un paquet qui échoue ne doit pas retenter à chaque lancement.
             if (comparerVersions(d.version, ici) <= 0) return null;
-            // Le natif exige le SHA-256 du ZIP avant de démarrer le téléchargement.
-            if (typeof d.checksum !== "string" || !/^[a-f0-9]{64}$/.test(d.checksum)) {
-              message("Mise à jour indisponible : empreinte de sécurité absente ou invalide. Le jeu actuel continue de fonctionner.", "#F7931A");
+            // Une mise à jour doit être autorisée par la même clé que l'APK.
+            // Le contrôle natif couvre aussi l'origine immuable et tous les
+            // champs transmis au téléchargeur ; le manifeste GitHub ne peut
+            // donc pas se déclarer lui-même digne de confiance.
+            if (d.appId !== "com.fractalarena.app" || d.channel !== "production" ||
+                typeof d.checksum !== "string" || !/^[a-f0-9]{64}$/.test(d.checksum) ||
+                !Number.isSafeInteger(d.size) || d.size <= 0 || typeof d.signature !== "string") {
+              message("Mise à jour indisponible : autorisation de publication absente ou invalide. Le jeu actuel continue de fonctionner.", "#F7931A");
               return null;
             }
-            var cle = "fa_maj_tentee_" + d.version;
-            try { if (localStorage.getItem(cle)) return null; localStorage.setItem(cle, "1"); } catch (e) { /* stockage plein */ }
-            message("Mise à jour du jeu v" + d.version + " en cours de téléchargement…");
-            return U.download({ url: d.url, version: String(d.version), checksum: d.checksum }).then(function (b) {
-              // next programme la bascule ; set rechargerait immédiatement le jeu,
-              // en pleine partie et sans prévenir. Une fois next() posé, on
-              // applique tout de suite si le joueur n'est pas en train de jouer.
-              return U.next({ id: b.id }).then(function () {
-                appliquerMaintenant(U, String(d.version));
+            return V.verify({
+              appId: d.appId,
+              channel: d.channel,
+              version: String(d.version),
+              url: d.url,
+              size: String(d.size),
+              checksum: d.checksum,
+              signature: d.signature
+            }).then(function () {
+              var cle = "fa_maj_tentee_" + d.version;
+              try { if (localStorage.getItem(cle)) return null; localStorage.setItem(cle, "1"); } catch (e) { /* stockage plein */ }
+              message("Mise à jour du jeu v" + d.version + " en cours de téléchargement…");
+              return U.download({ url: d.url, version: String(d.version), checksum: d.checksum }).then(function (b) {
+                // next programme la bascule ; set rechargerait immédiatement le jeu,
+                // en pleine partie et sans prévenir. Une fois next() posé, on
+                // applique tout de suite si le joueur n'est pas en train de jouer.
+                return U.next({ id: b.id }).then(function () {
+                  appliquerMaintenant(U, String(d.version));
+                });
+              }).catch(function (e) {
+                try { localStorage.removeItem(cle); } catch (e2) { /* rien */ }
+                message("Mise à jour impossible pour l'instant (" + ((e && e.message) || e) + "). Le jeu actuel continue de fonctionner.", "#F7931A");
               });
             }).catch(function (e) {
-              try { localStorage.removeItem(cle); } catch (e2) { /* rien */ }
-              message("Mise à jour impossible pour l'instant (" + ((e && e.message) || e) + "). Le jeu actuel continue de fonctionner.", "#F7931A");
+              try { console.warn("MAJ : signature de publication refusée — " + ((e && e.message) || e)); } catch (e2) { /* rien */ }
+              message("Mise à jour refusée : sa publication n'est pas authentifiée. Le jeu actuel continue de fonctionner.", "#F7931A");
             });
           });
       })
@@ -636,7 +669,12 @@ async function main() {
     // n'a pas démarré et REVIENT à la version précédente au lancement suivant.
     try { PLUGINS.CapacitorUpdater.notifyAppReady(); } catch (e) { /* version de plugin sans acquittement */ }
     // 5 s après le démarrage : on ne retarde ni le splash ni la cinématique.
-    setTimeout(function () { try { verifierMiseAJour(PLUGINS.CapacitorUpdater); } catch (e) { /* rien */ } }, 5000);
+    // Sans le vérificateur natif livré dans l'APK, aucune mise à jour distante.
+    if (PLUGINS.UpdateSignature) {
+      setTimeout(function () { try { verifierMiseAJour(PLUGINS.CapacitorUpdater, PLUGINS.UpdateSignature); } catch (e) { /* rien */ } }, 5000);
+    } else {
+      try { console.warn("MAJ : vérificateur de signature natif indisponible"); } catch (e) { /* rien */ }
+    }
   }
 })();
 `, "utf8");

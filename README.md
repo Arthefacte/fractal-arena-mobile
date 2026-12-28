@@ -89,10 +89,11 @@ gh release upload v<version> dist/bundle-<version>.zip --repo Arthefacte/fractal
   aucune télémétrie tierce. C'est nous qui comparons les versions (l'endpoint du
   plugin se vérifie en POST, ce que GitHub ne sert pas) ; le plugin installe le
   paquet et **revient en arrière** tout seul si le nouveau ne démarre pas.
-- `app-bundle.json` contient `version`, `url` et `checksum` : SHA-256 hexadécimal minuscule des octets du ZIP. `download()` reçoit ces trois champs. Sans checksum, le plugin Android refuse AVANT le réseau avec une erreur générique « Failed to download ».
+- `app-bundle.json` contient une déclaration canonique signée : `appId`, `channel`, `version`, `url`, `size`, `checksum` et `signature`. La signature couvre tous ces champs avec la clé de release Android ; le plugin natif `UpdateSignature` récupère la clé publique du certificat de l'APK et refuse le manifeste avant `download()` si un champ a changé, si la signature manque, ou si l'URL n'est pas l'asset immuable attendu sur la release GitHub.
+- `checksum` reste le SHA-256 hexadécimal minuscule des octets du ZIP. Après authentification du manifeste, `download()` le vérifie sur le paquet reçu : la signature établit qui l'a publié, le SHA-256 lie cette autorisation aux octets installés.
 - Après le téléchargement, `next({id})` programme la bascule ; `set({id})` rechargerait immédiatement le jeu et ne doit pas être appelé ici.
 - Une APK antérieure à la correction checksum ne peut pas recevoir le correctif par cette voie : installer la nouvelle APK signée PAR-DESSUS, sans désinstaller ni effacer les données.
-- Tests : générer `www/` et le paquet (`npm run bundle`), puis `node --test test/*.test.mjs`, `node scripts/verif-maj.mjs` (manifeste local) et après publication `node scripts/verif-maj.mjs --published` (manifeste public réel). Le faux plugin refuse les appels sans le checksum exact. Le contrat Java réel est testé séparément par `cd android && ./gradlew :app:testDebugUnitTest --tests ee.forgr.capacitor_updater.UpdateContractTest` (Robolectric, aucun téléphone).
+- Tests : générer `www/` et le paquet (`npm run bundle`), puis `node --test test/*.test.mjs`, `node scripts/verif-maj.mjs` (manifeste local) et après publication `node scripts/verif-maj.mjs --published` (manifeste public réel). Le contrat Java réel vérifie séparément le SHA-256 et l'authentification RSA avec `cd android && ./gradlew :app:testDebugUnitTest` (Robolectric, aucun téléphone).
 - `notifyAppReady()` est appelé au démarrage : **sans cet acquittement, le plugin
   revient à la version précédente** au lancement suivant.
 - Jamais de rétrogradation, une seule tentative par version, et le client
@@ -114,6 +115,10 @@ gh release create v<version> "FractalArena-android.apk" --repo Arthefacte/fracta
   `keystore.properties`), créée une fois par `node scripts/creer-cle-release.mjs`.
   Elle doit être **sauvegardée ailleurs** : la perdre, c'est ne plus pouvoir livrer
   de mise à jour qui s'installe par-dessus l'app déjà installée.
+- Cette même clé autorise les paquets web : `npm run bundle` lit
+  `keystore.properties` (ou `FA_KEYSTORE_PROPS`) sans copier le secret dans le
+  dépôt, puis signe la déclaration canonique. Une modification de
+  `app-bundle.json` seule ne peut donc plus publier du code dans l'APK.
 - Le nom du fichier publié (`FractalArena-android.apk`) est un **contrat public** :
   la vitrine arthefacte.com pointe
   `releases/latest/download/FractalArena-android.apk`. Garder ce nom à chaque
